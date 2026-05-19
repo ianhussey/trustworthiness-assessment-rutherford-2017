@@ -1,0 +1,234 @@
+---
+title: "Trustworthiness Assessment"
+author: "Ian Hussey"
+date: today
+format:
+  html:
+    embed-resources: true
+    code-fold: true
+    highlight-style: haddock
+    theme: flatly
+    toc: true
+    toc-location: left
+execute:
+  warning: false
+  message: false
+---
+
+# Dependencies
+
+```{r}
+library(tidyverse)
+library(scales)
+```
+
+## Critique
+
+Very low N
+
+Placebo (N=4): ~23 → ~16 (Δ ≈ 7)
+Placebo-controlled citalopram (N=20): ~23 → ~15 (Δ ≈ 8)
+Open citalopram (N=26): ~24 → ~11 (Δ ≈ 13)
+
+"No benefit of citalopram compared with placebo was observed (F=0.01, df=1, 296, p=0.99), likely because very few subjects received placebo (N=4)." 
+
+It means we cannot reject a drug effect (their interpretation)
+It also means we cannot establish one (my framing)
+
+Mihilli et al. cite it as evidence that expectancy partially mediates the antidepressant response. But in this study, the "antidepressant response" being mediated is itself indistinguishable from placebo response. So a more parsimonious reading of the same data is: expectancy is mediating the placebo response, and there's no detectable antidepressant response on top of that to mediate. The mediation analysis collapses into a description of the open-vs-blind contrast.
+
+## Mediation analysis
+
+Mplus uses asymptotic Wald z-tests for path coefficients by default, but also use min and max possible values for df given dropout.
+
+```{r}
+
+# devtools::install_github("ianhussey/recalc")
+library(recalc)
+
+# Rutherford et al. 2017, HAM-D outcome
+recalc_mediation(a = 0.268, a_digits = 3,
+                 p_a = 0.038, p_a_digits = 3,
+                 b = -0.279, b_digits = 3,
+                 p_b = 0.005, p_b_digits = 3,
+                 ab = -0.075, ab_digits = 3,
+                 p = 0.046, p_digits = 3,
+                 df_t = c(32, 47),
+                 label = "HAM-D") |>
+  select(check, method, reference, reported, recomputed_lower, recomputed_upper, consistent)
+
+recalc_mediation(a = 0.360, a_digits = 3,
+                 p_a = 0.001, p_a_digits = 3, # p_a_op = "lt",
+                 b = -0.238, b_digits = 3,
+                 p_b = 0.036, p_b_digits = 3,
+                 ab = -0.086, ab_digits = 3,
+                 p = 0.102, p_digits = 3,
+                 df_t = c(32, 47),
+                 label = "QIDS-SR") |>
+  select(check, method, reference, reported, recomputed_lower, recomputed_upper, consistent)
+
+```
+
+## Plot
+
+- apparently identical means in placebo condition between visits 1-4
+
+- extractions via AI
+
+```{r}
+#| fig-height: 4
+#| fig-width: 8
+
+dat <- read_csv("../data/data_rutherford_figure3.csv") |>
+  pivot_longer(
+    -Visit,
+    names_to = c("condition", ".value"),
+    names_pattern = "(.*) (Estimate|Lower|Upper)"
+  ) |>
+  mutate(condition = factor(condition, levels = c(
+    "Placebo",
+    "Placebo-controlled Citalopram",
+    "Open-label Citalopram"
+  )))
+
+pd <- position_dodge(width = 0.4)
+
+ggplot(dat, aes(Visit, Estimate, color = condition, group = condition)) +
+  geom_errorbar(aes(ymin = Lower, ymax = Upper), width = 0.2, position = pd) +
+  geom_line(position = pd) +
+  geom_point(position = pd, size = 2) +
+  scale_x_continuous(breaks = 0:8, name = "Visit") +
+  scale_y_continuous(limits = c(8, 25),
+                     name = "Hamilton Depression Rating Scale Score") +
+  scale_color_manual(values = c(
+    "Placebo"                       = "#3F8F3F",
+    "Open-label Citalopram"         = "#D62727",
+    "Placebo-controlled Citalopram" = "#1F77B4"
+  )) +
+  theme_linedraw() +
+  theme(legend.title = element_blank(),
+        panel.grid.minor = element_blank())
+
+```
+
+
+keel plot
+
+```{r}
+
+dat_std <- dat |>
+  mutate(
+    width    = Upper - Lower,
+    position = (Estimate - Lower) / width
+  )
+
+ggplot(dat_std, aes(Visit, position, color = condition)) +
+  geom_hline(yintercept = 0.5, linetype = "dashed", color = "grey50") +
+  geom_line(alpha = 0.4) +
+  geom_point(size = 2.5) +
+  scale_x_continuous(breaks = 0:8) +
+  scale_y_continuous(
+    limits = c(0, 1),
+    breaks = c(0, 0.25, 0.5, 0.75, 1),
+    name   = "Estimate position within interval\n(0 = Lower, 0.5 = centered, 1 = Upper)"
+  ) +
+  scale_color_manual(values = c(
+    "Placebo"                       = "#3F8F3F",
+    "Placebo-controlled Citalopram" = "#1F77B4",
+    "Open-label Citalopram"         = "#D62727"
+  )) +
+  theme_linedraw() +
+  theme(legend.position = "none",
+        panel.grid.minor = element_blank())
+
+```
+
+## Effect size
+
+### Placebo vs open label SSRI
+
+```{r}
+
+pooled_sd <- function(sd, n) {
+  sqrt(sum((n - 1) * sd^2) / sum(n - 1))
+}
+
+m_intervention <- 10.4 # extracted from figure 3
+m_control <- 16.6 # extracted from figure 3
+sd_pooled <- pooled_sd(sd = c(5.5, 4.1, 2.8), n = c(26, 20, 4)) # using baseline pooled SD
+
+smd <- (m_intervention - m_control)/sd_pooled
+
+smd
+
+```
+
+### Placebo-controlled SSRI vs open label SSRI
+
+```{r}
+
+m_intervention <- 10.4 # extracted from figure 3
+m_control <- 15.1 # extracted from figure 3
+sd_pooled <- pooled_sd(sd = c(5.5, 4.1, 2.8), n = c(26, 20, 4)) # using baseline pooled SD
+
+smd <- (m_intervention - m_control)/sd_pooled
+
+smd
+
+```
+
+## Table 1
+
+### Percents
+
+```{r}
+
+library(tidyverse)
+
+demo <- tribble(
+  ~variable,           ~arm,     ~N_arm, ~count, ~pct_reported,
+  "Gender (male)",     "open",   26,     9,      34.6,
+  "Gender (male)",     "pc_cit", 20,     10,     50.0,
+  "Gender (male)",     "pc_plc",  4,     1,      25.0,
+  "Ethnicity (Hisp.)", "open",   26,     5,      19.2,
+  "Ethnicity (Hisp.)", "pc_cit", 20,     2,      10.0,
+  "Ethnicity (Hisp.)", "pc_plc",  4,     1,      25.0,
+  "Race: White",       "open",   26,     12,     46.2,
+  "Race: White",       "pc_cit", 20,     13,     65.0,
+  "Race: White",       "pc_plc",  4,     3,      75.0,
+  "Race: African Am.", "open",   26,     7,      26.9,
+  "Race: African Am.", "pc_cit", 20,     6,      30.0,   # printed as "30"
+  "Race: African Am.", "pc_plc",  4,     1,      25.0,
+  "Race: Asian",       "open",   26,     3,      11.5,
+  "Race: Asian",       "pc_cit", 20,     0,      0.0,
+  "Race: Asian",       "pc_plc",  4,     0,      0.0,
+  "Race: Other",       "open",   26,     2,      7.7,
+  "Race: Other",       "pc_cit", 20,     1,      5.0,
+  "Race: Other",       "pc_plc",  4,     0,      0.0
+)
+
+demo <- demo |>
+  mutate(
+    pct_recalc = round(100 * count / N_arm, 1),
+    consistent = abs(pct_recalc - pct_reported) < 0.1
+  )
+
+# Coverage check — do the four race categories sum to N within each arm?
+race_coverage <- demo |>
+  filter(grepl("^Race:", variable)) |>
+  group_by(arm) |>
+  summarize(
+    N_arm        = first(N_arm),
+    race_n_sum   = sum(count),
+    race_pct_sum = sum(pct_reported),
+    unaccounted  = N_arm - race_n_sum
+  )
+
+print(demo, n = Inf)
+print(race_coverage)
+
+```
+
+
+
+
